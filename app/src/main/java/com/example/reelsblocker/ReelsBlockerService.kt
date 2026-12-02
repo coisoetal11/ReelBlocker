@@ -31,9 +31,6 @@ class ReelsBlockerService : AccessibilityService() {
     private var pending = false
     private var overlay: View? = null
     private var overlayRect = Rect()
-    private var dmSeenAt = 0L
-    private var reelsSeenAt = 0L
-    private var reelsAllowed = false
     private var lastAction = 0L
     private var lastKey = ""
 
@@ -76,21 +73,10 @@ class ReelsBlockerService : AccessibilityService() {
             r.height() < dm.heightPixels / 4 && r.width() < dm.widthPixels / 2
         if (sane) showOverlay(r!!) else removeOverlay()
 
-        // contexto de mensagens (DM)
-        if (s.ids.any { it.contains("thread_composer") || it.startsWith("direct_") || it.contains("row_thread") }) {
-            dmSeenAt = now
-        }
-
-        val prefs = getSharedPreferences("p", MODE_PRIVATE)
-        val tabSelected = "clips_tab" in s.selected
-        val viewer = prefs.getBoolean("exp", false) && s.ids.any { it.contains("clips_viewer") }
-        if (tabSelected || viewer) {
-            if (now - reelsSeenAt > 1500) reelsAllowed = now - dmSeenAt < 4000
-            reelsSeenAt = now
-            if (!reelsAllowed && now - lastAction > 1000) {
-                lastAction = now
-                goHome(s, viewer && !tabSelected)
-            }
+        // separador Reels realmente visível e selecionado -> voltar ao Início
+        if ("clips_tab" in s.selected && now - lastAction > 1000) {
+            lastAction = now
+            goHome(s)
         }
     }
 
@@ -112,13 +98,12 @@ class ReelsBlockerService : AccessibilityService() {
         }
     }
 
-    private fun goHome(s: Scan, allowBack: Boolean) {
+    private fun goHome(s: Scan) {
         var n: AccessibilityNodeInfo? = s.feedTab
         while (n != null) {
             if (n.isClickable && n.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return
             n = n.parent
         }
-        if (allowBack) performGlobalAction(GLOBAL_ACTION_BACK)
     }
 
     private fun barColor(): Int {

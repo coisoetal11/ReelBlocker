@@ -23,7 +23,7 @@ class MainActivity : Activity() {
             setPadding(pad, pad, pad, pad)
         }
         layout.addView(TextView(this).apply {
-            text = "Reels Blocker - versão 3\n\n1. Ativa o serviço \"Reels Blocker\" na acessibilidade.\n" +
+            text = "Reels Blocker - versão 4\n\n1. Ativa o serviço \"Reels Blocker\" na acessibilidade.\n" +
                 "2. O botão Reels do Instagram fica tapado. Reels recebidos por mensagem continuam a abrir."
             textSize = 16f
         })
@@ -37,11 +37,6 @@ class MainActivity : Activity() {
             text = "Instagram em modo escuro (cor da tampa)"
             isChecked = prefs.getBoolean("dark", night)
             setOnCheckedChangeListener { _, c -> prefs.edit().putBoolean("dark", c).apply() }
-        })
-        layout.addView(CheckBox(this).apply {
-            text = "Experimental: bloquear também reels abertos por swipe"
-            isChecked = prefs.getBoolean("exp", false)
-            setOnCheckedChangeListener { _, c -> prefs.edit().putBoolean("exp", c).apply() }
         })
         layout.addView(Button(this).apply {
             text = "Partilhar registo (diagnóstico)"
