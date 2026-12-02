@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Reels Blocker</string>
+    <string name="service_desc">Bloqueia o separador Reels do Instagram, mas deixa abrir reels recebidos por mensagem.</string>
+</resources>
