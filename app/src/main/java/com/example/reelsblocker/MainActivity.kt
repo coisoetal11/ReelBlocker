@@ -23,7 +23,7 @@ class MainActivity : Activity() {
             setPadding(pad, pad, pad, pad)
         }
         layout.addView(TextView(this).apply {
-            text = "Reels Blocker - versão 5\n\n1. Ativa o serviço \"Reels Blocker\" na acessibilidade.\n" +
+            text = "Reels Blocker - versão 6\n\n1. Ativa o serviço \"Reels Blocker\" na acessibilidade.\n" +
                 "2. O botão Reels do Instagram fica tapado. Reels recebidos por mensagem continuam a abrir."
             textSize = 16f
         })
@@ -39,7 +39,7 @@ class MainActivity : Activity() {
             setOnCheckedChangeListener { _, c -> prefs.edit().putBoolean("dark", c).apply() }
         })
         layout.addView(CheckBox(this).apply {
-            text = "Reels de mensagens: só ver o reel enviado (bloquear deslizar)"
+            text = "Só deixar ver o reel enviado (voltar atrás se passar para outro)"
             isChecked = prefs.getBoolean("lock", false)
             setOnCheckedChangeListener { _, c -> prefs.edit().putBoolean("lock", c).apply() }
         })
