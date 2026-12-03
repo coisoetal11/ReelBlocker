@@ -16,12 +16,12 @@ import android.view.accessibility.AccessibilityNodeInfo
 import java.io.File
 
 /**
- * 1) Tapa o botão "Reels" da barra inferior com a cor da barra.
- * 2) Se o separador Reels ficar visível e selecionado, volta ao Início.
- * 3) (opcional) Quando um reel está aberto fora do separador Reels (ex.: vindo
- *    de uma mensagem), põe uma camada transparente por cima do vídeo que
- *    absorve os toques, para não dar para deslizar para o reel seguinte.
- * 4) Guarda um registo dos ids de ecrã do Instagram (sem textos).
+ * - Tapa o botao "Reels" da barra inferior com a cor da barra.
+ * - Se o separador Reels ficar visivel e selecionado, volta ao Inicio.
+ * - (opcional) Num reel aberto fora do separador Reels (ex.: vindo de uma
+ *   mensagem) memoriza esse reel; se o visualizador passar para outro,
+ *   volta atras com uma acao de scroll. Nao tapa o ecra.
+ * - Guarda um registo dos ids de ecra do Instagram (sem textos).
  */
 class ReelsBlockerService : AccessibilityService() {
 
@@ -30,6 +30,9 @@ class ReelsBlockerService : AccessibilityService() {
     private var pending = false
     private val overlays = HashMap<String, View>()
     private val overlayRects = HashMap<String, Rect>()
+    private var anchor: String? = null
+    private var viewerSeenAt = 0L
+    private var fails = 0
     private var lastAction = 0L
     private var lastKey = ""
 
@@ -39,7 +42,10 @@ class ReelsBlockerService : AccessibilityService() {
         var reelsTab: Rect? = null
         var feedTab: AccessibilityNodeInfo? = null
         var viewer: Rect? = null
-        var viewerBar: Rect? = null
+        var viewerNode: AccessibilityNodeInfo? = null
+        var author = ""
+        var caption = ""
+        fun identity(): String = if (author.isEmpty()) "" else author + "|" + caption
     }
 
     private val scanRunnable = Runnable {
@@ -52,7 +58,7 @@ class ReelsBlockerService : AccessibilityService() {
         if (p == pkg) {
             if (!pending) {
                 pending = true
-                handler.postDelayed(scanRunnable, 250)
+                handler.postDelayed(scanRunnable, 150)
             }
         } else if (p != packageName && e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             removeAllOverlays()
@@ -81,16 +87,41 @@ class ReelsBlockerService : AccessibilityService() {
             goHome(s)
         }
 
-        // 3) reel aberto fora do separador Reels -> bloquear deslizar
+        // 3) reel aberto fora do separador Reels: nao deixar passar para o seguinte
         val v = s.viewer
-        if (prefs.getBoolean("lock", false) && v != null && "clips_tab" !in s.selected &&
+        val inViewer = v != null && "clips_tab" !in s.selected &&
             v.left <= 8 && v.right >= dm.widthPixels - 8 && v.height() > dm.heightPixels / 2
-        ) {
-            val top = maxOf(v.top, s.viewerBar?.bottom ?: (v.top + dm.heightPixels / 10))
-            showOverlay("lock", Rect(v.left, top, v.right, v.bottom), Color.TRANSPARENT, true)
-        } else {
-            removeOverlay("lock")
+        if (prefs.getBoolean("lock", false) && inViewer) {
+            if (now - viewerSeenAt > 1500) { anchor = null; fails = 0 }
+            viewerSeenAt = now
+            val id = s.identity()
+            val node = s.viewerNode
+            if (id.isNotEmpty()) {
+                val a0 = anchor
+                if (a0 == null) {
+                    anchor = id
+                } else if (id == a0) {
+                    fails = 0
+                } else if (now - lastAction > 700) {
+                    lastAction = now
+                    if (fails < 3 && node != null && scrollBack(node)) fails++ else anchor = id
+                }
+            }
         }
+    }
+
+    private fun scrollBack(pager: AccessibilityNodeInfo): Boolean {
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(pager)
+        var count = 0
+        while (queue.isNotEmpty() && count++ < 300) {
+            val c = queue.removeFirst()
+            if (c.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD } &&
+                c.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
+            ) return true
+            for (i in 0 until c.childCount) c.getChild(i)?.let { queue.add(it) }
+        }
+        return false
     }
 
     private fun walk(n: AccessibilityNodeInfo, s: Scan, budget: IntArray) {
@@ -103,8 +134,10 @@ class ReelsBlockerService : AccessibilityService() {
             if (visible) {
                 when (id) {
                     "clips_tab" -> s.reelsTab = bounds(n)
-                    "clips_viewer_view_pager" -> s.viewer = bounds(n)
-                    "clips_viewer_action_bar" -> s.viewerBar = bounds(n)
+                    "clips_viewer_view_pager" -> { s.viewer = bounds(n); s.viewerNode = n }
+                    "clips_author_username" -> s.author = n.text?.toString() ?: ""
+                    "clips_caption_component" ->
+                        s.caption = (n.text ?: n.contentDescription)?.toString()?.take(20) ?: ""
                 }
             }
             if (id == "feed_tab") s.feedTab = n
@@ -177,10 +210,10 @@ class ReelsBlockerService : AccessibilityService() {
 
     private fun record(s: Scan, now: Long) {
         val sorted = s.ids.sorted()
-        val key = sorted.joinToString(",") + s.viewer + s.viewerBar
+        val key = sorted.joinToString(",") + s.viewer
         if (key == lastKey) return
         lastKey = key
-        val line = "[" + (now / 1000) + "s] viewer=" + s.viewer + " bar=" + s.viewerBar + " | " +
+        val line = "[" + (now / 1000) + "s] viewer=" + s.viewer + " | " +
             sorted.joinToString(" ") { if (it in s.selected) "$it*" else it }
         try {
             val f = File(filesDir, "log.txt")
