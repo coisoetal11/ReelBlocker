@@ -23,7 +23,7 @@ class MainActivity : Activity() {
             setPadding(pad, pad, pad, pad)
         }
         layout.addView(TextView(this).apply {
-            text = "Reels Blocker - versão 6\n\n1. Ativa o serviço \"Reels Blocker\" na acessibilidade.\n" +
+            text = "Reels Blocker - versão 8\n\n1. Ativa o serviço \"Reels Blocker\" na acessibilidade.\n" +
                 "2. O botão Reels do Instagram fica tapado. Reels recebidos por mensagem continuam a abrir."
             textSize = 16f
         })
