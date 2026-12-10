@@ -2,12 +2,15 @@ package com.example.reelsblocker
 
 import android.accessibilityservice.AccessibilityService
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Rect
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.Display
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -33,6 +36,9 @@ class ReelsBlockerService : AccessibilityService() {
     private var anchor: String? = null
     private var viewerSeenAt = 0L
     private var fails = 0
+    private var sampled: Int? = null
+    private var lastSample = 0L
+    private var onDirectTab = false
     private var lastAction = 0L
     private var lastKey = ""
 
@@ -40,6 +46,7 @@ class ReelsBlockerService : AccessibilityService() {
         val ids = HashSet<String>()
         val selected = HashSet<String>()
         var reelsTab: Rect? = null
+        var searchTab: Rect? = null
         var feedTab: AccessibilityNodeInfo? = null
         var viewer: Rect? = null
         var viewerNode: AccessibilityNodeInfo? = null
@@ -56,7 +63,15 @@ class ReelsBlockerService : AccessibilityService() {
     override fun onAccessibilityEvent(e: AccessibilityEvent) {
         val p = e.packageName?.toString() ?: return
         if (p == pkg) {
-            if (!pending) {
+            val urgent = e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+                e.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED
+            // ao tocar numa conversa (estando no separador de mensagens), tirar as tampas já
+            if (e.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED && onDirectTab) removeAllOverlays()
+            if (urgent) {
+                handler.removeCallbacks(scanRunnable)
+                pending = true
+                handler.postDelayed(scanRunnable, 40)
+            } else if (!pending) {
                 pending = true
                 handler.postDelayed(scanRunnable, 150)
             }
@@ -74,15 +89,26 @@ class ReelsBlockerService : AccessibilityService() {
         record(s, now)
         val dm = resources.displayMetrics
         val prefs = getSharedPreferences("p", MODE_PRIVATE)
+        onDirectTab = "direct_tab" in s.selected
 
         // 1) tapar o botão Reels
         val r = s.reelsTab
         val sane = r != null && !r.isEmpty &&
             r.height() < dm.heightPixels / 4 && r.width() < dm.widthPixels / 2
+        if (sane && Build.VERSION.SDK_INT >= 30 && now - lastSample > 60000) {
+            lastSample = now
+            sampleColor(6, r!!.centerY())
+        }
         if (sane) showOverlay("tab", r!!, barColor(), false) else removeOverlay("tab")
 
+        // 1b) tapar tambem o botao Explorar (lupa)
+        val sr = s.searchTab
+        val saneS = sr != null && !sr.isEmpty &&
+            sr.height() < dm.heightPixels / 4 && sr.width() < dm.widthPixels / 2
+        if (saneS) showOverlay("search", sr!!, barColor(), false) else removeOverlay("search")
+
         // 2) separador Reels selecionado -> Início
-        if ("clips_tab" in s.selected && now - lastAction > 1000) {
+        if (("clips_tab" in s.selected || "search_tab" in s.selected) && now - lastAction > 1000) {
             lastAction = now
             goHome(s)
         }
@@ -134,6 +160,7 @@ class ReelsBlockerService : AccessibilityService() {
             if (visible) {
                 when (id) {
                     "clips_tab" -> s.reelsTab = bounds(n)
+                    "search_tab" -> s.searchTab = bounds(n)
                     "clips_viewer_view_pager" -> { s.viewer = bounds(n); s.viewerNode = n }
                     "clips_author_username" -> s.author = n.text?.toString() ?: ""
                     "clips_caption_component" ->
@@ -162,10 +189,44 @@ class ReelsBlockerService : AccessibilityService() {
     }
 
     private fun barColor(): Int {
+        sampled?.let { return it }
+        val prefs = getSharedPreferences("p", MODE_PRIVATE)
+        if (prefs.contains("px")) return prefs.getInt("px", Color.BLACK)
         val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
-        val dark = getSharedPreferences("p", MODE_PRIVATE).getBoolean("dark", night)
-        return if (dark) Color.BLACK else Color.WHITE
+        return if (prefs.getBoolean("dark", night)) Color.BLACK else Color.WHITE
+    }
+
+    /** Lê a cor real da barra do Instagram a partir de uma captura de ecrã (Android 11+). */
+    private fun sampleColor(x: Int, y: Int) {
+        if (Build.VERSION.SDK_INT < 30) return
+        try {
+            takeScreenshot(
+                Display.DEFAULT_DISPLAY, mainExecutor,
+                object : AccessibilityService.TakeScreenshotCallback {
+                    override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
+                        try {
+                            val hb = result.hardwareBuffer
+                            val hw = Bitmap.wrapHardwareBuffer(hb, result.colorSpace)
+                            if (hw != null) {
+                                val sw = hw.copy(Bitmap.Config.ARGB_8888, false)
+                                if (sw != null && x < sw.width && y < sw.height) {
+                                    val c = sw.getPixel(x, y) or (0xFF shl 24)
+                                    sampled = c
+                                    getSharedPreferences("p", MODE_PRIVATE).edit().putInt("px", c).apply()
+                                    for (v in overlays.values) v.setBackgroundColor(c)
+                                }
+                                sw?.recycle()
+                                hw.recycle()
+                            }
+                            hb.close()
+                        } catch (_: Exception) {}
+                    }
+
+                    override fun onFailure(errorCode: Int) {}
+                }
+            )
+        } catch (_: Exception) {}
     }
 
     private fun showOverlay(key: String, r: Rect, color: Int, translucent: Boolean) {
